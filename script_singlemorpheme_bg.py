@@ -46,7 +46,7 @@ for BGPLUAnchorIndex in range(0,3):
             for BGINFAnchorIndex in range(0,4):
                 for BGPASTAnchorIndex in range(0,5):
                     for BGPREPAnchorIndex in range(0,2):
-                        l = [BGPLUAnchorIndex, BGDEFAnchorIndex, BGPRESAnchorIndex, BGINFAnchorIndex, BGPASTAnchorIndex, BGPREPAnchorIndex, ]      
+                        l = [BGPLUAnchorIndex, BGDEFAnchorIndex, BGPRESAnchorIndex, BGINFAnchorIndex, BGPASTAnchorIndex, BGPREPAnchorIndex, ]
                         all_lists.append(l)
 
 
@@ -91,8 +91,11 @@ sl_count = 0
 
 ### Compliant vs non-compliant experiments
 
-selected_lists5 = random.sample(selected_lists, 5)
+selected_lists5_old = random.sample(selected_lists, 5) # first 500 experiments
 
+selected_lists5 = random.sample([l for l in selected_lists if l not in selected_lists5_old],5) #second 500 experiments
+
+selected_lists5_newest =  random.sample([l for l in selected_lists if l not in selected_lists5_old+selected_lists5],5)
 #Within stage randomisation MLU staging
 stages_MLU = {2: list(permut(["BGPLU", "BGDEF", "BGPRES",])),3: list(permut(["BGINF", "BGPAST", "BGFUT", "BGPREP"]))}
 
@@ -103,6 +106,8 @@ for o2 in stages_MLU[2]:
 
 random_subset_orders_MLU = random.sample(orders_MLU, 100)
 
+remaining_44_orders_MLU = [o for o in orders_MLU if o not in random_subset_orders_MLU]
+
 shuffled_orders = []
 for i in range(5000):
     l = stages.copy()
@@ -112,43 +117,28 @@ for i in range(5000):
 
 shuffled_orders200 = shuffled_orders[:100]
 
+shuffled_orders200_remaining = shuffled_orders[100:144]
+
+
 base_anchor1_script_ncvsc = f"""scala -cp induction.jar induction.Induction -create -modelType hmm -Options.K 8 -Options.stage2.numIters 1 -Options.stage2.online True -Options.onlinePerm False  -Options.stage2.miniBatches True -Options.stage2.miniBatchSize 1 -inputFormat raw -Options.useBG True -Options.outputExampleFreq 5000 -log.msPerLine 5000 -log.maxIndLevel 30 -overwrite True -trainEnd 239244 -testStart 239244 -testEnd 239594 -outputCurrentState True -Options.inductionType morph -Options.diluteValue {dilute_val} -Options.grouping {grouping} -Options.anchor1 {anchor1} -Options.nounsNum {nounsNum} -Options.verbsNum {verbsNum} """
 
 execdir_script_noncompliant = f""" -execDir outputs/bg/20260624/noncompliant/noncompliant_OrderedStagesNoUnlocking"""
 execdir_script_compliant= f""" -execDir outputs/bg/20260624/compliant/compliant_OrderedStagesNoUnlocking"""
 
 
-#UNCOMMENT TO DO RANDOM 2000 or MLU 2000
-for sl in selected_lists5:
+#UNCOMMENT TO DO RANDOM  or MLU
+for sl in selected_lists5_newest:
     BGPLUAnchorIndex = sl[0]
     BGDEFAnchorIndex = sl[1]
     BGPRESAnchorIndex = sl[2]
     BGINFAnchorIndex = sl[3]
     BGPASTAnchorIndex = sl[4]
     BGPREPAnchorIndex = sl[5]
-    morph_indices = f""" -Options.BGPLUAnchorIndex {BGPLUAnchorIndex} -Options.BGDEFAnchorIndex {BGDEFAnchorIndex} -Options.BGPRESAnchorIndex {BGPRESAnchorIndex} -Options.BGINFAnchorIndex {BGINFAnchorIndex} -Options.BGPASTAnchorIndex {BGPASTAnchorIndex} -Options.BGPREPAnchorIndex {BGPREPAnchorIndex} """ 
-    
+    morph_indices = f""" -Options.BGPLUAnchorIndex {BGPLUAnchorIndex} -Options.BGDEFAnchorIndex {BGDEFAnchorIndex} -Options.BGPRESAnchorIndex {BGPRESAnchorIndex} -Options.BGINFAnchorIndex {BGINFAnchorIndex} -Options.BGPASTAnchorIndex {BGPASTAnchorIndex} -Options.BGPREPAnchorIndex {BGPREPAnchorIndex} """
+
 
     for i in range(len(shuffled_orders200)):
         os.system((base_anchor1_script_ncvsc + base_anchor1_script27 +  morph_indices + f"""-Options.orderStr "{shuffled_orders200[i]}" """ + execdir_script_noncompliant + f"""_{BGPLUAnchorIndex}_{BGDEFAnchorIndex}_{BGPRESAnchorIndex}_{BGINFAnchorIndex}_{BGPASTAnchorIndex}_{BGPREPAnchorIndex}_noncompliantStages_order{i}""" + """.out"""))
-    
+
     for i in range(len(random_subset_orders_MLU)):
         os.system((base_anchor1_script_ncvsc + base_anchor1_script27 +  morph_indices + f"""-Options.orderStr "{random_subset_orders_MLU[i]}" """ + execdir_script_compliant + f"""_{BGPLUAnchorIndex}_{BGDEFAnchorIndex}_{BGPRESAnchorIndex}_{BGINFAnchorIndex}_{BGPASTAnchorIndex}_{BGPREPAnchorIndex}_compliantStages_order{i}""" + """.out"""))
-        
-
-
-
-
-# # base = f"""scala -cp induction.jar induction.Induction -create -modelType hmm -Options.K 10 -Options.stage2.numIters 1 -Options.stage2.online True -Options.onlinePerm False -Options.stage2.miniBatches True -Options.stage2.miniBatchSize 1 -Options.outputExampleFreq 1000 -log.msPerLine 100 -log.maxIndLevel 100  -inputPaths sample-data/sents_Brown_order.raw -inputFormat raw -Options.inductionType morph -Options.diluteValue 2 """
-# # #
-# # print(random_subset_orders_MLU[0])
-# # print(shuffled_orders[0])
-
-# #
-# # for i in range(len(random_subset_orders_MLU)):
-# #     iter = f"""-Options.orderStr "{random_subset_orders_MLU[i]}" -execDir outputs/21032024/MLUStages_order{i}.out -overwrite True -log.stdout false"""
-# #     os.system(base+iter)
-# #
-# # for i in range(1000):
-# #     iter = f"""-Options.orderStr "{shuffled_orders[i]}" -execDir outputs/21032024/randomStages_order{i}.out -overwrite True -log.stdout false"""
-# #     os.system(base+iter)

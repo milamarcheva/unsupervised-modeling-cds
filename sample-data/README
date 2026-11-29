@@ -28,3 +28,9 @@ It does not assign a licence to unrelated datasets or software.
 
 Published release:
 https://huggingface.co/datasets/milamarcheva/morphemically_tokenised_english_cds
+
+Bulgarian experimental data
+===========================
+See bg/README.md for input access, source terms and the manifest of seven
+book-derived/mixed files excluded from the current public tree. Local copies
+are ignored by Git. The English FCI licence does not cover Bulgarian inputs.

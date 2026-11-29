@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import csv
 import math
 import random
 import re
@@ -27,6 +28,10 @@ NUMERIC_METRICS = [
 ]
 
 
+class AlignmentError(ValueError):
+    pass
+
+
 def read_lines(path: Path):
     with path.open("r", encoding="utf-8") as handle:
         return [line.strip() for line in handle if line.strip()]
@@ -34,12 +39,12 @@ def read_lines(path: Path):
 
 def validate_alignment(system_lines, gold_lines, path: Path):
     if len(system_lines) != len(gold_lines):
-        raise ValueError(
+        raise AlignmentError(
             f"{path} has {len(system_lines)} lines, but gold has {len(gold_lines)}"
         )
     for index, (system_line, gold_line) in enumerate(zip(system_lines, gold_lines), start=1):
         if len(system_line.split()) != len(gold_line.split()):
-            raise ValueError(
+            raise AlignmentError(
                 f"{path} token count mismatch on line {index}: "
                 f"{len(system_line.split())} vs {len(gold_line.split())}"
             )
@@ -57,6 +62,7 @@ def choose_prediction_file(run_dir: Path, gold_lines):
     wildcard_candidates += sorted(run_dir.glob("*.test_all"))
 
     seen = set()
+    alignment_errors = []
     for candidate in explicit_candidates + wildcard_candidates:
         if candidate in seen or not candidate.is_file():
             continue
@@ -66,9 +72,15 @@ def choose_prediction_file(run_dir: Path, gold_lines):
             continue
         try:
             validate_alignment(lines, gold_lines, candidate)
-        except ValueError:
+        except AlignmentError as error:
+            alignment_errors.append(str(error))
             continue
         return candidate, lines
+    if alignment_errors:
+        raise AlignmentError(
+            "No aligned prediction file found in "
+            f"{run_dir}; first misalignment: {alignment_errors[0]}"
+        )
     raise FileNotFoundError(f"No aligned prediction file found in {run_dir}")
 
 
@@ -827,6 +839,11 @@ def histogram_rows(rows, group_column, bins):
     return result_rows
 
 
+def read_tsv_rows(path):
+    with Path(path).open("r", encoding="utf-8", newline="") as handle:
+        return list(csv.DictReader(handle, delimiter="\t"))
+
+
 def histogram_counts_by_group(rows, group_column, metric, bins):
     group_names = sorted(
         {row[group_column] for row in rows if row.get(group_column) is not None}
@@ -879,10 +896,52 @@ def histogram_counts_by_group(rows, group_column, metric, bins):
     }
 
 
-def write_histogram_svg_plots(rows, group_column, bins, hist_dir):
+def histogram_x_label(metric):
+    if metric == "train_logZ":
+        return "Final LL"
+    return f"Final {metric}"
+
+
+def format_histogram_group_label(group_name, all_group_names):
+    all_group_names = set(all_group_names)
+    if group_name == "MLUcompliant":
+        return "Brown-compliant"
+    if group_name == "noncompliant":
+        if "MLUcompliant" in all_group_names:
+            return "non-Brown-compliant"
+        return "non-compliant"
+    return group_name
+
+
+def histogram_group_style(group_name, all_group_names, group_index):
+    all_group_names = set(all_group_names)
+    if group_name in {"compliant", "MLUcompliant"}:
+        return {
+            "facecolor": "#1f77b4",
+            "edgecolor": "blue",
+            "alpha": 0.5,
+        }
+    if group_name == "noncompliant":
+        return {
+            "facecolor": "#ff7f0e",
+            "edgecolor": "red",
+            "alpha": 0.3,
+        }
+
+    fallback_styles = [
+        {"facecolor": "#1f77b4", "edgecolor": "blue", "alpha": 0.5},
+        {"facecolor": "#ff7f0e", "edgecolor": "red", "alpha": 0.3},
+        {"facecolor": "#2ca02c", "edgecolor": "#1b7f1b", "alpha": 0.35},
+        {"facecolor": "#9467bd", "edgecolor": "#6d3f9c", "alpha": 0.35},
+        {"facecolor": "#17becf", "edgecolor": "#0f8d99", "alpha": 0.35},
+        {"facecolor": "#8c564b", "edgecolor": "#6f4038", "alpha": 0.35},
+    ]
+    return fallback_styles[group_index % len(fallback_styles)]
+
+
+def write_histogram_svg_plots(rows, group_column, bins, hist_dir, metrics=None):
     output_dir = Path(hist_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    colors = ["#2563eb", "#dc2626", "#059669", "#d97706", "#7c3aed", "#0891b2"]
     canvas_width = 900
     canvas_height = 540
     margin_left = 78
@@ -892,7 +951,8 @@ def write_histogram_svg_plots(rows, group_column, bins, hist_dir):
     plot_width = canvas_width - margin_left - margin_right
     plot_height = canvas_height - margin_top - margin_bottom
 
-    for metric in NUMERIC_METRICS:
+    metrics = metrics or NUMERIC_METRICS
+    for metric in metrics:
         histogram = histogram_counts_by_group(rows, group_column, metric, bins)
         if histogram is None:
             continue
@@ -900,8 +960,7 @@ def write_histogram_svg_plots(rows, group_column, bins, hist_dir):
         counts_by_group = histogram["counts_by_group"]
         max_count = histogram["max_count"] or 1
         bin_width = plot_width / bins
-        group_count = len(counts_by_group)
-        bar_width = max(1.0, (bin_width / group_count) * 0.86)
+        group_names = list(counts_by_group)
         elements = [
             (
                 f'<svg xmlns="http://www.w3.org/2000/svg" '
@@ -967,36 +1026,38 @@ def write_histogram_svg_plots(rows, group_column, bins, hist_dir):
             )
 
         for group_index, (group_name, counts) in enumerate(counts_by_group.items()):
-            color = colors[group_index % len(colors)]
+            style = histogram_group_style(group_name, group_names, group_index)
             for bin_index, count in enumerate(counts):
                 if count == 0:
                     continue
                 bar_height = (count / max_count) * plot_height
-                x_pos = margin_left + bin_index * bin_width + group_index * bar_width
+                x_pos = margin_left + bin_index * bin_width
                 y_pos = margin_top + plot_height - bar_height
                 elements.append(
                     (
                         f'<rect x="{x_pos:.2f}" y="{y_pos:.2f}" '
-                        f'width="{bar_width:.2f}" height="{bar_height:.2f}" '
-                        f'fill="{color}" opacity="0.62"/>'
+                        f'width="{bin_width:.2f}" height="{bar_height:.2f}" '
+                        f'fill="{style["facecolor"]}" stroke="{style["edgecolor"]}" '
+                        f'stroke-width="1.2" opacity="{style["alpha"]}"/>'
                     )
                 )
 
         legend_x = margin_left + plot_width - 170
         legend_y = margin_top + 8
         for group_index, group_name in enumerate(counts_by_group):
-            color = colors[group_index % len(colors)]
+            style = histogram_group_style(group_name, group_names, group_index)
             y_pos = legend_y + group_index * 22
             elements.extend(
                 [
                     (
                         f'<rect x="{legend_x}" y="{y_pos}" width="14" height="14" '
-                        f'fill="{color}" opacity="0.62"/>'
+                        f'fill="{style["facecolor"]}" stroke="{style["edgecolor"]}" '
+                        f'stroke-width="1.2" opacity="{style["alpha"]}"/>'
                     ),
                     (
                         f'<text x="{legend_x + 20}" y="{y_pos + 12}" '
                         f'font-family="Helvetica, Arial, sans-serif" font-size="12">'
-                        f'{escape(group_name)}</text>'
+                        f'{escape(format_histogram_group_label(group_name, group_names))}</text>'
                     ),
                 ]
             )
@@ -1007,14 +1068,7 @@ def write_histogram_svg_plots(rows, group_column, bins, hist_dir):
                     f'<text x="{margin_left + plot_width / 2}" '
                     f'y="{canvas_height - 18}" text-anchor="middle" '
                     f'font-family="Helvetica, Arial, sans-serif" font-size="13">'
-                    f'{escape(metric)}</text>'
-                ),
-                (
-                    f'<text x="18" y="{margin_top + plot_height / 2}" '
-                    f'text-anchor="middle" transform="rotate(-90 18 '
-                    f'{margin_top + plot_height / 2})" '
-                    f'font-family="Helvetica, Arial, sans-serif" font-size="13">'
-                    f'run count</text>'
+                    f'{escape(histogram_x_label(metric))}</text>'
                 ),
                 "</svg>",
             ]
@@ -1025,7 +1079,7 @@ def write_histogram_svg_plots(rows, group_column, bins, hist_dir):
         )
 
 
-def write_histogram_plots(rows, group_column, bins, hist_dir):
+def write_histogram_plots(rows, group_column, bins, hist_dir, metrics=None):
     try:
         import matplotlib
 
@@ -1036,7 +1090,7 @@ def write_histogram_plots(rows, group_column, bins, hist_dir):
             "warning: matplotlib is not installed; wrote SVG histograms instead",
             file=sys.stderr,
         )
-        write_histogram_svg_plots(rows, group_column, bins, hist_dir)
+        write_histogram_svg_plots(rows, group_column, bins, hist_dir, metrics=metrics)
         return
 
     output_dir = Path(hist_dir)
@@ -1044,7 +1098,8 @@ def write_histogram_plots(rows, group_column, bins, hist_dir):
     group_names = sorted(
         {row[group_column] for row in rows if row.get(group_column) is not None}
     )
-    for metric in NUMERIC_METRICS:
+    metrics = metrics or NUMERIC_METRICS
+    for metric in metrics:
         values_by_group = {}
         for group_name in group_names:
             values = [
@@ -1059,23 +1114,28 @@ def write_histogram_plots(rows, group_column, bins, hist_dir):
             continue
 
         plt.figure(figsize=(8, 5))
-        for group_name, values in values_by_group.items():
+        present_group_names = list(values_by_group)
+        for group_index, (group_name, values) in enumerate(values_by_group.items()):
+            style = histogram_group_style(group_name, present_group_names, group_index)
             plt.hist(
                 values,
                 bins=bins,
-                edgecolor="black",
-                alpha=0.45,
-                label=group_name,
+                color=style["facecolor"],
+                edgecolor=style["edgecolor"],
+                linewidth=1.2,
+                alpha=style["alpha"],
+                label=format_histogram_group_label(group_name, present_group_names),
             )
-        # plt.title(f"{metric}: {' vs '.join(values_by_group)}")
-        if metric == "train_logZ":
-            plt.xlabel(f"Final LL")
-        else: 
-            plt.xlabel(f"Final {metric}")       
+        plt.xlabel(histogram_x_label(metric))
         plt.legend()
         plt.tight_layout()
         plt.savefig(output_dir / f"{metric}_hist.png", dpi=160)
         plt.close()
+
+
+def default_hist_dir_from_tsv(tsv_path):
+    path = Path(tsv_path)
+    return str(path.with_name(f"{path.stem}_histograms"))
 
 
 
@@ -1301,6 +1361,93 @@ def iter_group_run_dirs(outputs_root: Path, group_names):
             yield group_name, run_dir
 
 
+def group_pair_key(run_name):
+    combo = extract_combo(run_name)
+    order = extract_order(run_name)
+    if combo is None or order is None:
+        return run_name
+    return f"{combo}_order{order}"
+
+
+def collect_group_run_dirs(outputs_root: Path, group_names):
+    run_dirs_by_group = {}
+    for group_name in group_names:
+        group_dir = outputs_root / group_name
+        if not group_dir.is_dir():
+            print(f"warning: missing group directory: {group_dir}", file=sys.stderr)
+            run_dirs_by_group[group_name] = {}
+            continue
+        group_runs = {}
+        for run_dir in sorted(path for path in group_dir.iterdir() if path.is_dir()):
+            key = group_pair_key(run_dir.name)
+            if key in group_runs:
+                raise ValueError(
+                    f"Duplicate paired run key {key} in {group_dir}: "
+                    f"{group_runs[key].name} and {run_dir.name}"
+                )
+            group_runs[key] = run_dir
+        run_dirs_by_group[group_name] = group_runs
+    return run_dirs_by_group
+
+
+def evaluate_group_runs(outputs_root: Path, group_names, gold_lines, strict=False):
+    rows = []
+    skipped = 0
+    run_dirs_by_group = collect_group_run_dirs(outputs_root, group_names)
+    all_keys = sorted(
+        {
+            key
+            for group_runs in run_dirs_by_group.values()
+            for key in group_runs
+        }
+    )
+
+    for key in all_keys:
+        present_groups = [group_name for group_name in group_names if key in run_dirs_by_group[group_name]]
+        missing_groups = [group_name for group_name in group_names if key not in run_dirs_by_group[group_name]]
+        if missing_groups:
+            skipped += len(group_names)
+            present_dirs = [str(run_dirs_by_group[group_name][key]) for group_name in present_groups]
+            message = (
+                f"paired run {key} is missing in groups {', '.join(missing_groups)}"
+            )
+            if present_dirs:
+                message += f"; dropped present counterparts: {', '.join(present_dirs)}"
+            if strict:
+                raise FileNotFoundError(message)
+            print(f"warning: skipped {message}", file=sys.stderr)
+            continue
+
+        pair_rows = []
+        pair_error = None
+        for group_name in group_names:
+            run_dir = run_dirs_by_group[group_name][key]
+            try:
+                pair_rows.append(
+                    evaluate_run(run_dir, gold_lines, group_name=group_name)
+                )
+            except (FileNotFoundError, ValueError) as error:
+                pair_error = (group_name, run_dir, error)
+                break
+
+        if pair_error is not None:
+            skipped += len(group_names)
+            group_name, run_dir, error = pair_error
+            counterpart_groups = [name for name in group_names if name != group_name]
+            message = (
+                f"{run_dir}: {error}; dropped corresponding runs in groups "
+                f"{', '.join(counterpart_groups)} to keep group counts aligned"
+            )
+            if strict:
+                raise type(error)(str(error))
+            print(f"warning: skipped {message}", file=sys.stderr)
+            continue
+
+        rows.extend(pair_rows)
+
+    return rows, skipped
+
+
 def write_rows(rows, header, output_path=None):
     lines = ["\t".join(header)]
     for row in rows:
@@ -1403,6 +1550,28 @@ def main():
         ),
     )
     parser.add_argument(
+        "--hist-tsv",
+        help=(
+            "Read rows from an existing evaluation TSV and regenerate histogram plots "
+            "without rerunning evaluation."
+        ),
+    )
+    parser.add_argument(
+        "--hist-metric",
+        choices=NUMERIC_METRICS,
+        help=(
+            "When used with --hist-tsv, regenerate only this histogram metric "
+            "instead of all numeric metrics."
+        ),
+    )
+    parser.add_argument(
+        "--hist-group-column",
+        default="group",
+        help=(
+            "Grouping column to use with --hist-tsv. Defaults to 'group'."
+        ),
+    )
+    parser.add_argument(
         "--accuracy-analysis-out",
         nargs="?",
         const="",
@@ -1428,26 +1597,46 @@ def main():
     if args.lines is not None and args.groups is not None:
         parser.error("--lines and --groups cannot be used together")
 
+    if args.hist_tsv:
+        if args.hist_out not in (None, ""):
+            parser.error("--hist-out is not used with --hist-tsv")
+        rows = read_tsv_rows(args.hist_tsv)
+        if not rows:
+            parser.error(f"--hist-tsv has no data rows: {args.hist_tsv}")
+        if args.hist_group_column not in rows[0]:
+            parser.error(
+                f"--hist-group-column {args.hist_group_column!r} is not a column in "
+                f"{args.hist_tsv}"
+            )
+        if args.hist_metric and args.hist_metric not in rows[0]:
+            parser.error(
+                f"--hist-metric {args.hist_metric!r} is not a column in {args.hist_tsv}"
+            )
+        metrics = [args.hist_metric] if args.hist_metric else None
+        hist_dir = args.hist_dir or default_hist_dir_from_tsv(args.hist_tsv)
+        write_histogram_plots(
+            rows,
+            args.hist_group_column,
+            args.hist_bins,
+            hist_dir,
+            metrics=metrics,
+        )
+        print(f"wrote histogram plots to {hist_dir}", file=sys.stderr)
+        return
+
     outputs_root = Path(args.outputs_root)
     gold_path = Path(args.gold)
     gold_lines = read_lines(gold_path)
     line_names = parse_lines_arg(args.lines)
     group_names = parse_groups_arg(args.groups)
 
-    rows = []
-    skipped = 0
     if group_names is not None:
-        for group_name, run_dir in iter_group_run_dirs(outputs_root, group_names):
-            try:
-                rows.append(
-                    evaluate_run(run_dir, gold_lines, group_name=group_name)
-                )
-            except (FileNotFoundError, ValueError) as error:
-                if args.strict:
-                    raise
-                skipped += 1
-                print(f"warning: skipped {run_dir}: {error}", file=sys.stderr)
+        rows, skipped = evaluate_group_runs(
+            outputs_root, group_names, gold_lines, strict=args.strict
+        )
     else:
+        rows = []
+        skipped = 0
         for line_name, run_dir in iter_run_dirs(outputs_root, line_names):
             try:
                 rows.append(evaluate_run(run_dir, gold_lines, line_name=line_name))

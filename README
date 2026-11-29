@@ -1,3 +1,5 @@
+For the current thesis quick start and data access, see README.md.
+
 This repository contains a modified version of the Unsupervised NLP Modeling Toolkit,
 Release 1.1, originally by Percy Liang.
 
@@ -7,7 +9,7 @@ Original copyright:
 This version includes modifications made by Mila Marcheva-Nash for research purposes.
 
 Changes made:
-- Added Bulgarian-focused research data and corpus variants under `sample-data/bg/`, including copyright-safe inputs and shuffled/stage-ordered morph-lemma tokenised files for category-induction experiments.
+- Added Bulgarian category-induction experiments and metadata. Historical mixed/book-derived inputs are excluded from the current public tree; see sample-data/bg/README.md.
 - Extended the induction code with custom `morph`, `mlu`, and `bg` modes plus Bulgarian-specific options for stage ordering, dilution, priming, gradual unlocking, and single-anchor experiments (`src/induction/Options.java`, `src/induction/HMMProblem.scala`).
 - Modified the HMM workflow to better support the repository's experiments, including explicit train/test slicing and automatic emission of current test predictions during training (`src/induction/AProblem.scala`).
 - Added experiment-launch and evaluation tooling that was not in the original release, such as Bulgarian run scripts, output scoring, and statistical analysis utilities (`script_singlemorpheme_bg.py`, `eval_outputs.py`, `*_stats.py`).

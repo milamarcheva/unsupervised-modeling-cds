@@ -21,3 +21,12 @@ Thumbs.db
 # === If using virtual environments ===
 venv/
 .env/
+
+# Local Bulgarian inputs containing book-derived text; see sample-data/bg/README.md
+/sample-data/bg/bg_hmm_tokenised_morphLemma_duplicates_shuffled_seed42.txt
+/sample-data/bg/bg_hmm_tokenised_morphLemma_duplicates_shuffled_seed42_plusTest.txt
+/sample-data/bg/bg_hmm_tokenised_morphLemma_duplicates_stage_order.txt
+/sample-data/bg/bg_hmm_tokenised_morphLemma_duplicates_stage_order_plusTest.txt
+/sample-data/bg/bg_hmm_tokenised_morphLemma_duplicates_stage_order_reverse.txt
+/sample-data/bg/bg_hmm_tokenised_morphLemma_duplicates_stage_order_reverse_plusTest.txt
+/sample-data/bg/sents_normtok_bg_cds_copyrightsafe.raw

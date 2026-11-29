@@ -88,28 +88,41 @@ def build_expected_runs():
     return expected
 
 
-def list_empty_runs(expected_runs):
-    empty_runs = []
-    unexpected_empty = []
-    for path in sorted(OUTPUTS_DIR.glob("*.out")):
-        if not path.is_dir():
-            continue
-        if any(path.iterdir()):
-            continue
+def read_exec_status(run_dir: Path):
+    output_map = run_dir / "output.map"
+    if not output_map.is_file():
+        return None
+    with output_map.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            if line.startswith("exec.status\t"):
+                return line.rstrip().split("\t", 1)[1]
+    return None
 
-        match = NAME_RE.match(path.name)
-        if not match:
-            unexpected_empty.append(path)
-            continue
 
-        combo = match.group("combo")
-        order_index = int(match.group("order"))
-        run_info = expected_runs.get(combo, {}).get(order_index)
-        if run_info is None:
-            unexpected_empty.append(path)
-            continue
-        empty_runs.append(run_info)
-    return empty_runs, unexpected_empty
+def list_problem_runs(expected_runs):
+    problem_runs = []
+    for combo_runs in expected_runs.values():
+        for run_info in combo_runs.values():
+            run_dir = OUTPUTS_DIR / run_info["dir_name"]
+            run_info = dict(run_info)
+
+            if not run_dir.is_dir():
+                run_info["reason"] = "missing directory"
+                problem_runs.append(run_info)
+                continue
+
+            has_files = any(run_dir.iterdir())
+            if not has_files:
+                run_info["reason"] = "empty directory"
+                problem_runs.append(run_info)
+                continue
+
+            status = read_exec_status(run_dir)
+            if status != "done":
+                run_info["reason"] = "missing or unfinished output.map"
+                problem_runs.append(run_info)
+
+    return problem_runs
 
 
 def build_command(run_info):
@@ -192,7 +205,7 @@ def build_command(run_info):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Print or rerun empty outputs/out2025/MLUcompliant trainings."
+        description="Print or rerun missing/incomplete outputs/out2025/MLUcompliant trainings."
     )
     parser.add_argument(
         "--run",
@@ -212,31 +225,30 @@ def main():
         return 1
 
     expected_runs = build_expected_runs()
-    empty_runs, unexpected_empty = list_empty_runs(expected_runs)
+    problem_runs = list_problem_runs(expected_runs)
 
-    print(f"Empty expected runs: {len(empty_runs)}")
-    print(f"Unexpected empty directories: {len(unexpected_empty)}")
-    if unexpected_empty:
-        for path in unexpected_empty:
-            print(f"  unexpected: {path.name}")
+    print(f"Problem runs: {len(problem_runs)}")
 
     if args.max_runs is not None:
-        empty_runs = empty_runs[: args.max_runs]
+        problem_runs = problem_runs[: args.max_runs]
 
-    for run_info in empty_runs:
+    for run_info in problem_runs:
         combo = run_info["combo"]
         order_index = run_info["order_index"]
-        print(f"{run_info['dir_name']}  combo={combo} order={order_index}")
+        reason = run_info["reason"]
+        print(
+            f"{run_info['dir_name']}  combo={combo} order={order_index}  reason={reason}"
+        )
 
     if not args.run:
-        for run_info in empty_runs:
+        for run_info in problem_runs:
             command = build_command(run_info)
             print(shlex.join(command))
         return 0
 
-    for index, run_info in enumerate(empty_runs, start=1):
+    for index, run_info in enumerate(problem_runs, start=1):
         command = build_command(run_info)
-        print(f"[{index}/{len(empty_runs)}] {run_info['dir_name']}")
+        print(f"[{index}/{len(problem_runs)}] {run_info['dir_name']}")
         subprocess.run(command, cwd=REPO_ROOT, check=True)
 
     return 0
