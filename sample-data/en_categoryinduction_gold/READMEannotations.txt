@@ -31,3 +31,10 @@ Some cases where the label is difficult to determine are listed below with justi
  - “did”, “do”, etc.:AUX when used as auxiliary verbs in a question
  - “go” in future tense “going to”, “use” in past tense “used to”: V as they are not true auxiliaries
 
+Data licence and attribution
+============================
+The accompanying English FCI corpus text and annotations are distributed
+under CC BY-NC-SA 4.0: https://creativecommons.org/licenses/by-nc-sa/4.0/
+See LICENSE and NOTICE.md in this directory for the legal text, source
+credits, preprocessing changes and scope. The toolkit's software licence
+is separate and remains in the repository's root README.

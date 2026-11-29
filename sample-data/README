@@ -15,3 +15,16 @@ File format for grounded semantics:
   the line number of the text file.  The subsequent integers are the line
   numbers of the events file to which the line of text is aligned.  Note: all
   numbers are 0-based.
+
+English FCI data licence
+========================
+The English CHILDES-derived FCI data and annotations use CC BY-NC-SA 4.0,
+separately from the toolkit software licence. See
+en_categoryinduction_gold/LICENSE and en_categoryinduction_gold/NOTICE.md
+for the licence text, source credits and exact file scope. This includes
+sents_Brown_order_plusTest.raw, sents_Brown_shuffled_plusTest.raw, test_en.txt
+and the English corpus text/annotation files in en_categoryinduction_gold/.
+It does not assign a licence to unrelated datasets or software.
+
+Published release:
+https://huggingface.co/datasets/milamarcheva/morphemically_tokenised_english_cds
